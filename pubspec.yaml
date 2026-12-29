@@ -1,0 +1,25 @@
+name: flutter_liquid_glass_navigation
+description: A liquid glass bottom navigation bar for Flutter, with a draggable refractive lens, fluid motion and touch lighting. Takes standard BottomNavigationBarItems.
+version: 0.1.0
+homepage: https://github.com/haivc2002/flutter_liquid_glass_navigation
+repository: https://github.com/haivc2002/flutter_liquid_glass_navigation
+issue_tracker: https://github.com/haivc2002/flutter_liquid_glass_navigation/issues
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+  flutter: '>=3.47.1'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  shaders:
+    - shaders/liquid_glass.frag
+    - shaders/liquid_navigation_highlight.frag
+    - shaders/touch_surface_light.frag

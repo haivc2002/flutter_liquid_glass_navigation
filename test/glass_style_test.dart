@@ -1,0 +1,142 @@
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_liquid_glass_navigation/flutter_liquid_glass_navigation.dart';
+import 'package:flutter_liquid_glass_navigation/src/liquid_glass.dart';
+import 'package:flutter_liquid_glass_navigation/src/touch_reactive_surface.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+// Run with flutter test --enable-impeller to cover the lens filter.
+void main() {
+  LiquidGlass glass(WidgetTester tester) =>
+      tester.widget<LiquidGlass>(find.byType(LiquidGlass));
+
+  // Runs first: shader loads are shared statically, and one abandoned in an
+  // earlier test's fake-async zone would never complete.
+  testWidgets('highlightBlur blurs at rest and clears when touched', (
+    tester,
+  ) async {
+    List<String> filters() => [
+      for (final layer in tester.layers.whereType<BackdropFilterLayer>())
+        '${layer.filter}',
+    ];
+    Iterable<String> blurs() => filters().where((f) => f.contains('blur'));
+
+    await tester.pumpWidget(_app(Brightness.light, highlightBlur: 3));
+    // Shaders load in several real async steps; let each one complete.
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(filters(), hasLength(2)); // bar and resting highlight
+    expect(blurs(), hasLength(2));
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byIcon(Icons.home).first),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(filters(), hasLength(2)); // bar and lens
+    expect(blurs(), hasLength(1)); // the lens is clear
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(blurs(), hasLength(2));
+
+    await tester.pumpWidget(_app(Brightness.light));
+    await tester.pumpAndSettle();
+    expect(filters(), hasLength(1)); // off by default
+    expect(tester.takeException(), isNull);
+  }, skip: !ImageFilter.isShaderFilterSupported);
+
+  testWidgets('default glass in both themes', (tester) async {
+    await tester.pumpWidget(_app(Brightness.light));
+    final surface = Theme.of(
+      tester.element(find.byType(FlutterLiquidGlassNavigationBar)),
+    ).colorScheme.surface;
+    expect(
+      glass(tester).tint,
+      Color.lerp(surface, Colors.black, 0.11)!.withValues(alpha: 0.6),
+    );
+    expect(glass(tester).blur, 1);
+
+    await tester.pumpWidget(_app(Brightness.dark));
+    await tester.pumpAndSettle();
+    expect(glass(tester).tint, const Color(0x2AD9D9D9));
+    expect(glass(tester).blur, 1);
+  });
+
+  testWidgets('touch light is stronger on brighter glass', (tester) async {
+    double glow() => tester
+        .widget<TouchReactiveSurface>(find.byType(TouchReactiveSurface))
+        .glowOpacity!;
+
+    await tester.pumpWidget(_app(Brightness.light));
+    final light = glow();
+    await tester.pumpWidget(
+      _app(Brightness.light, backgroundColor: const Color(0x80FF0000)),
+    );
+    final red = glow();
+    await tester.pumpWidget(_app(Brightness.dark));
+    await tester.pumpAndSettle();
+    expect(light, greaterThan(red));
+    expect(red, greaterThan(glow()));
+  });
+
+  testWidgets('backgroundColor and blur reach the bar glass', (tester) async {
+    await tester.pumpWidget(
+      _app(Brightness.light, backgroundColor: const Color(0x4D3F51B5), blur: 6),
+    );
+    expect(glass(tester).tint, const Color(0x4D3F51B5));
+    expect(glass(tester).blur, 6);
+  });
+
+  testWidgets('the lifted lens enlarges its content and settles back', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(Brightness.light));
+    // Painted twice: the inactive copy outside the lens, the active one inside.
+    List<Rect> icons() => [
+      for (final icon in find.byIcon(Icons.home).evaluate())
+        tester.getRect(find.byElementPredicate((e) => e == icon)),
+    ];
+    final rest = icons();
+    expect(rest, hasLength(2));
+
+    final gesture = await tester.startGesture(rest.first.center);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final lifted = icons();
+    expect(lifted.last.width, greaterThan(lifted.first.width * 1.15));
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(icons().last.width, closeTo(rest.last.width, 0.01));
+  });
+}
+
+Widget _app(
+  Brightness brightness, {
+  Color? backgroundColor,
+  double? blur,
+  double? highlightBlur,
+}) => MaterialApp(
+  theme: ThemeData(brightness: brightness),
+  home: Scaffold(
+    extendBody: true,
+    body: const SizedBox.expand(),
+    bottomNavigationBar: FlutterLiquidGlassNavigationBar(
+      onTap: (_) {},
+      backgroundColor: backgroundColor,
+      backgroundBlur: blur ?? 1,
+      highlightBlur: highlightBlur ?? 0,
+      items: const [
+        BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+        BottomNavigationBarItem(icon: Icon(Icons.search), label: 'Search'),
+      ],
+    ),
+  ),
+);
