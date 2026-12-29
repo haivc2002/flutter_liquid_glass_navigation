@@ -1,3 +1,14 @@
+## 0.1.1
+
+- Fixed missing refraction on Android when Impeller is disabled. The bar and
+  draggable lens now use the same shaders on Skia and Impeller.
+- On Skia, the glass samples the Flutter content behind it on each frame so
+  the effect follows scrolling even when the bar stays still.
+- Added pixel tests for refraction, lens magnification and background updates
+  on both renderers.
+
+No changes to the public API or the Impeller rendering path.
+
 ## 0.1.0
 
 Initial release.

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_liquid_glass_navigation/src/liquid_backdrop_sampler.dart';
+import 'package:flutter_liquid_glass_navigation/src/sampled_backdrop_layer.dart';
 import 'package:flutter_liquid_glass_navigation/src/liquid_glass.dart';
 import 'package:flutter_liquid_glass_navigation/src/touch_reactive_surface.dart';
 import 'package:flutter/material.dart';
@@ -36,7 +37,7 @@ double _axisScale(Float64List m, int start) =>
 /// parent owns the selection through [currentIndex] and [onTap].
 ///
 /// Set `extendBody: true` on the [Scaffold] so the page scrolls beneath the
-/// glass. Refraction needs Impeller; other renderers show blur and tint.
+/// glass. Refraction works with both Impeller and Skia.
 class FlutterLiquidGlassNavigationBar extends StatelessWidget {
   const FlutterLiquidGlassNavigationBar({
     super.key,
@@ -1546,7 +1547,6 @@ class _NavigationGlassState extends State<_NavigationGlass> {
   @override
   void initState() {
     super.initState();
-    if (!ui.ImageFilter.isShaderFilterSupported) return;
 
     final program = _HighlightProgram.cached;
     program != null && LiquidBackdropSampler.isReady
@@ -1709,7 +1709,12 @@ class _RenderNavigationGlass extends RenderProxyBox {
   BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
 
   /// Shader uniforms from index 2 (0 and 1 hold the backdrop size).
-  List<double> _uniforms(Offset origin, double scaleX, double scaleY) {
+  List<double> _uniforms(
+    Offset origin,
+    double scaleX,
+    double scaleY,
+    Offset shift,
+  ) {
     final unit = math.max(1.0, size.shortestSide);
     return <double>[
       _cornerRadius.x / unit,
@@ -1730,15 +1735,15 @@ class _RenderNavigationGlass extends RenderProxyBox {
       scaleY,
       _bodyScale(_strength),
       _edgeBlur * _strength,
-      ..._barUniforms(),
+      ..._barUniforms(shift),
     ];
   }
 
   /// The bar's outline on screen: origin, size and end radius along X.
-  List<double> _barUniforms() {
+  List<double> _barUniforms(Offset shift) {
     final bar = _barKey.currentContext!.findRenderObject()! as RenderBox;
     final storage = bar.getTransformTo(null).storage;
-    final origin = bar.localToGlobal(Offset.zero) * _pixelRatio;
+    final origin = bar.localToGlobal(Offset.zero) * _pixelRatio + shift;
     final scaleX = _axisScale(storage, 0) * _pixelRatio;
     final scaleY = _axisScale(storage, 4) * _pixelRatio;
     return [
@@ -1756,14 +1761,25 @@ class _RenderNavigationGlass extends RenderProxyBox {
 
     final storage = getTransformTo(null).storage;
     final origin = localToGlobal(Offset.zero) * _pixelRatio;
-    final values = _uniforms(
-      origin,
-      _axisScale(storage, 0),
-      _axisScale(storage, 4),
-    );
+    final scaleX = _axisScale(storage, 0);
+    final scaleY = _axisScale(storage, 4);
+    final margin = _sampleMargin();
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      final pixels = Offset(scaleX, scaleY) * _pixelRatio;
+      final inset = pixels * margin;
+      context.addLayer(
+        SampledBackdropLayer(
+          shader: _shader,
+          uniforms: _uniforms(inset, scaleX, scaleY, inset - origin),
+          bounds: (offset & size).inflate(margin),
+          pixelsPerUnit: pixels,
+        ),
+      );
+      return;
+    }
 
-    _refreshFilter(values);
-    _pushBackdropFilter(context, offset, paintChild: super.paint);
+    _refreshFilter(_uniforms(origin, scaleX, scaleY, Offset.zero));
+    _pushBackdropFilter(context, offset, margin, paintChild: super.paint);
   }
 
   /// ImageFilter.shader snapshots uniforms when created, so rebuild it only
@@ -1778,16 +1794,7 @@ class _RenderNavigationGlass extends RenderProxyBox {
     _lastValues = values;
   }
 
-  void _pushBackdropFilter(
-    PaintingContext context,
-    Offset offset, {
-    required PaintingContextCallback paintChild,
-  }) {
-    layer ??= BackdropFilterLayer();
-    final backdrop = layer!
-      ..filter = _filter
-      ..blendMode = BlendMode.srcOver;
-
+  double _sampleMargin() {
     // Keep source pixels available for the fixed body scale and edge blur,
     // without filtering the whole screen for a small highlight.
     final imageScale = _bodyScale(_strength);
@@ -1806,7 +1813,20 @@ class _RenderNavigationGlass extends RenderProxyBox {
     // old Snell model's 70px depth. Include the disk radius and bilinear AA.
     final bendMargin = 0.6 * edgeWidth * redAmplitude / imageScale;
     final blurMargin = _edgeBlur * _strength * amplitude / imageScale;
-    final margin = (zoomMargin + bendMargin + blurMargin + 2).ceilToDouble();
+    return (zoomMargin + bendMargin + blurMargin + 2).ceilToDouble();
+  }
+
+  void _pushBackdropFilter(
+    PaintingContext context,
+    Offset offset,
+    double margin, {
+    required PaintingContextCallback paintChild,
+  }) {
+    layer ??= BackdropFilterLayer();
+    final backdrop = layer!
+      ..filter = _filter
+      ..blendMode = BlendMode.srcOver;
+
     _clipLayer.layer = context.pushClipRect(
       needsCompositing,
       offset,

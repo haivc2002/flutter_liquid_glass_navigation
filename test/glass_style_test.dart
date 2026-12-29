@@ -1,13 +1,14 @@
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_liquid_glass_navigation/flutter_liquid_glass_navigation.dart';
 import 'package:flutter_liquid_glass_navigation/src/liquid_glass.dart';
 import 'package:flutter_liquid_glass_navigation/src/touch_reactive_surface.dart';
+import 'package:flutter_liquid_glass_navigation/src/sampled_backdrop_layer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Run with flutter test --enable-impeller to cover the lens filter.
+// Run with and without --enable-impeller to cover both rendering paths.
 void main() {
   LiquidGlass glass(WidgetTester tester) =>
       tester.widget<LiquidGlass>(find.byType(LiquidGlass));
@@ -20,6 +21,8 @@ void main() {
     List<String> filters() => [
       for (final layer in tester.layers.whereType<BackdropFilterLayer>())
         '${layer.filter}',
+      for (final layer in tester.layers.whereType<SampledBackdropLayer>())
+        layer.blur > 0 ? 'sampled blur' : 'sampled',
     ];
     Iterable<String> blurs() => filters().where((f) => f.contains('blur'));
 
@@ -50,7 +53,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(filters(), hasLength(1)); // off by default
     expect(tester.takeException(), isNull);
-  }, skip: !ImageFilter.isShaderFilterSupported);
+  });
+
+  testWidgets('the lens samples the bar and tracks independent page repaints', (
+    tester,
+  ) async {
+    const dpr = 2.0;
+    tester.view.devicePixelRatio = dpr;
+    tester.view.physicalSize = const Size(800, 600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final page = ValueNotifier<Color>(const Color(0xFF0000FF));
+    addTearDown(page.dispose);
+    const marker = ValueKey('marker');
+    const scene = ValueKey('scene');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RepaintBoundary(
+          key: scene,
+          child: Scaffold(
+            extendBody: true,
+            body: RepaintBoundary(
+              child: ValueListenableBuilder<Color>(
+                valueListenable: page,
+                builder: (_, color, _) =>
+                    ColoredBox(color: color, child: const SizedBox.expand()),
+              ),
+            ),
+            bottomNavigationBar: RepaintBoundary(
+              child: FlutterLiquidGlassNavigationBar(
+                backgroundColor: Colors.transparent,
+                backgroundBlur: 0,
+                highlightBlur: 4,
+                onTap: (_) {},
+                items: const [
+                  BottomNavigationBarItem(
+                    icon: ColoredBox(
+                      key: marker,
+                      color: Color(0xFFFF0000),
+                      child: SizedBox(width: 40, height: 14),
+                    ),
+                  ),
+                  BottomNavigationBarItem(icon: Icon(Icons.search)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(marker)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    for (var i = 0; i < 20; i++) {
+      if (find
+          .byWidgetPredicate(
+            (w) => w.runtimeType.toString() == '_NavigationGlassFilter',
+          )
+          .evaluate()
+          .isNotEmpty) {
+        break;
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    final center = tester.getCenter(find.byKey(marker));
+    Future<void> checkFrame(int pageChannel) async {
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(scene),
+      );
+      await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: dpr);
+        try {
+          final bytes = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          int channel(double dx, int channel) => bytes.getUint8(
+            4 *
+                    ((center.dy * dpr).floor() * image.width +
+                        ((center.dx + dx) * dpr).floor()) +
+                channel,
+          );
+          // At rest the marker is 40 logical pixels wide. The raised lens
+          // enlarges it to ~45. Without the shader it would span ~51.
+          expect(channel(21, 0), greaterThan(200));
+          expect(channel(24, pageChannel), greaterThan(180));
+        } finally {
+          image.dispose();
+        }
+      });
+    }
+
+    await checkFrame(2);
+    page.value = const Color(0xFF00FF00);
+    await tester.pump();
+    await checkFrame(1);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('default glass in both themes', (tester) async {
     await tester.pumpWidget(_app(Brightness.light));

@@ -40,8 +40,10 @@ bends the page at its edges, and stretches like liquid as it moves.
 | ✅ | ✅ |
 
 - Flutter **3.47.1+**, Dart **3.10.0+**.
-- Refraction uses **Impeller**. Where Impeller is not available, the bar keeps
-  working with blur and tint instead of refraction.
+- The bar selects the rendering path automatically. **Impeller** uses a live
+  shader backdrop filter. **Skia** runs the same shaders on cropped images of
+  the Flutter content behind the bar and the lifted lens. This adds rendering
+  work on Skia. Native platform views may be missing from those images.
 
 ## Install
 
