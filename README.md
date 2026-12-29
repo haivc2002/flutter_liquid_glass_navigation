@@ -9,7 +9,7 @@ bends the page at its edges, and stretches like liquid as it moves.
 ## Demo
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/haivc2002/flutter_liquid_glass_navigation/main/demo/GhiManhinh2026-12-29luc14.44.55-ezgif.com-video-to-gif-converter.gif"
+  <img src="https://raw.githubusercontent.com/haivc2002/flutter_liquid_glass_navigation/main/demo/GhiManhinh2026-12-29luc16.05.13-ezgif.com-video-to-gif-converter.gif"
        alt="Tapping and dragging the liquid glass lens between four navigation items on Android"
        width="658"
        style="border-radius:12px;" />
