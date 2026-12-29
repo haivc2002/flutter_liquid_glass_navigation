@@ -188,7 +188,7 @@ class FlutterLiquidGlassNavigationBar extends StatelessWidget {
       tint: _glassTint(context),
       blur: backgroundBlur,
       lightRimIntensity: 0.02,
-      darkRimIntensity: 0.7,
+      darkRimIntensity: 0.12,
       borderRadius: BorderRadius.circular(100),
       child: const SizedBox.expand(),
     );
@@ -534,7 +534,7 @@ class _RenderLensMagnifier extends RenderProxyBox {
   _RenderLensMagnifier(this._itemContext, this._center, this._strength);
 
   // Size of icons and labels in the fully lifted lens, relative to rest.
-  static const _contentZoom = 1.15;
+  static const _contentZoom = 1.12;
 
   BuildContext _itemContext;
   Offset _center;
@@ -979,6 +979,8 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   // which keeps a long label clear of the bent edge. At either end of the bar
   // only the inner side widens, so the lens stays on the screen.
   static const _lensExtraWidth = 12.0;
+  // Extra height, for a clear gap between the lens and the bar inside it.
+  static const _lensExtraHeight = 1.0;
   static const _selectionInset = 4.0;
   static const _tapDuration = Duration(milliseconds: 220);
   static const _dragSlop = 6.0;
@@ -1005,11 +1007,10 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       offset: Offset(0, 16),
     ),
   ];
-  // Where the lifted lens hangs past the menu, the page behind it takes the
-  // menu's shadow tone, so the glass refracts a darker backdrop there.
-  static const _lensBackdropTint = Color(0x0C000000);
-
   final _menuKey = GlobalKey();
+
+  /// Inside the touch feedback, so it follows the bar's scale and stretch.
+  final _barKey = GlobalKey();
   late final _LiquidNavigationMotion _motion;
   int? _pointer;
   Offset? _downPoint;
@@ -1196,9 +1197,9 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       glowOpacity: _darkGlow + (_brightGlow - _darkGlow) * body * body,
       rimOpacity: 0.35,
       rimWidth: 0.65,
-      pressedScale: 1.05,
-      maxStretch: 0.24,
-      pullSensitivity: 0.05,
+      pressedScale: 1.025,
+      maxStretch: 0.14,
+      pullSensitivity: 0.03,
       pullResponseDuration: const Duration(milliseconds: 70),
       bounceOnRelease: true,
       builder: (context, lighting) => _buildInteractive(lighting),
@@ -1218,11 +1219,12 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       Radius.circular(widget.height / 2),
     );
     return Stack(
+      key: _barKey,
       clipBehavior: Clip.none,
       children: [
         // A soft ambient shadow under the whole menu.
         Positioned.fill(
-          // Not behind the lens: there the backdrop tint sets the tone, and
+          // Not behind the lens: there the lens shades the page itself, and
           // stacking both made the part below the bar darker than the rest.
           child: _OuterShadow(
             shape: menuShape,
@@ -1249,22 +1251,9 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
         // Above the tint, which would absorb it, and below the items and the
         // lens, so icons keep their contrast and the lens refracts the light.
         if (lighting != null) Positioned.fill(child: lighting),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: _OutsideTintPainter(
-                area: lens.shape,
-                exclude: menuShape,
-                color: _lensBackdropTint.withValues(
-                  alpha: _lensBackdropTint.a * _motion.glassStrength,
-                ),
-              ),
-            ),
-          ),
-        ),
         _buildSelection(lens),
         Positioned.fill(child: _buildItems(context, lens.shape)),
-        _buildHighlight(lens, _motion.glassStrength),
+        _buildHighlight(lens, _motion.glassStrength, _lensEnds(left)),
       ],
     );
   }
@@ -1289,7 +1278,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
 
   Widget _buildSelection(_LensShape lens) {
     final resting = 1 - _motion.glassStrength;
-    final borderRadius = BorderRadius.circular(lens.rest.height / 2);
+    final borderRadius = BorderRadius.all(lens.restRadius);
     final fill = DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.14 * resting),
@@ -1322,8 +1311,8 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     );
   }
 
-  /// The lens is the resting pill scaled per axis, like iOS: corners become
-  /// elliptical and the sides stay fully round. The two horizontal edges
+  /// The lens is the resting pill scaled per axis, like iOS, with its sides
+  /// always fully round. The two horizontal edges
   /// still move independently, so the scale is anchored on a shifting centre
   /// (the leading edge holds while the trailing edge catches up).
   _LensShape _highlightShape(
@@ -1339,7 +1328,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
         extra * (widget.itemCount - 1 - left / _itemWidth).clamp(0.0, 1.0);
     final rest = Size(
       bounds.width * scale + extraLeft + extraRight,
-      bounds.height * scale,
+      bounds.height * scale + _lensExtraHeight * progress,
     );
     final height = rest.height * _motion.scaleY;
     final edges = _motion.edges;
@@ -1359,14 +1348,18 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     );
     final scaleX = rest.width == 0 ? 1.0 : rect.width / rest.width;
     final scaleY = rest.height == 0 ? 1.0 : rect.height / rest.height;
+    // Stretched, the ends lengthen with the lens. Squashed, they must not
+    // narrow with it: that leaves a long flat top and a boxy outline, so they
+    // stay as round as the lens is tall and it swells into a ball.
     final radius = rest.height / 2;
+    final radiusX = math.min(radius * math.max(scaleX, scaleY), rect.width / 2);
     return (
-      shape: RRect.fromRectXY(
-        rect,
-        math.min(radius * scaleX, rect.width / 2),
-        radius * scaleY,
-      ),
+      shape: RRect.fromRectXY(rect, radiusX, radius * scaleY),
       rest: rest,
+      restRadius: Radius.elliptical(
+        scaleX == 0 ? radius : radiusX / scaleX,
+        radius,
+      ),
       scaleX: scaleX,
       scaleY: scaleY,
     );
@@ -1391,19 +1384,47 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     );
   }
 
-  Widget _buildHighlight(_LensShape lens, double glassStrength) {
+  /// Reaches 1 on the first or last item and fades out half an item away,
+  /// where the end of the bar has left the lens.
+  _LensEnds _lensEnds(double left) {
+    final index = left / _itemWidth;
+    double nearness(double distance) => (1 - 2 * distance).clamp(0.0, 1.0);
+    return (
+      left: nearness(index),
+      right: nearness(widget.itemCount - 1 - index),
+    );
+  }
+
+  Widget _buildHighlight(
+    _LensShape lens,
+    double glassStrength,
+    _LensEnds ends,
+  ) {
     return _buildDeformed(
       lens,
       _NavigationGlass(
-        cornerRadius: lens.rest.height / 2,
+        cornerRadius: lens.restRadius,
         strength: glassStrength,
         dispersionProgress: _motion.dispersionProgress,
+        ends: ends,
+        barKey: _barKey,
       ),
     );
   }
 }
 
-typedef _LensShape = ({RRect shape, Size rest, double scaleX, double scaleY});
+typedef _LensShape = ({
+  RRect shape,
+  Size rest,
+
+  /// Corner radius of [rest], before the scale.
+  Radius restRadius,
+  double scaleX,
+  double scaleY,
+});
+
+/// How far the lens is over the bar's left and right end, from 0 to 1.
+typedef _LensEnds = ({double left, double right});
 
 /// Paints shadows only outside [shape]. Glass layers sample whatever is
 /// painted beneath them, so a shadow under the glass would darken its body;
@@ -1426,36 +1447,6 @@ class _OuterShadow extends StatelessWidget {
       child: CustomPaint(painter: _OuterShadowPainter(shape, shadows, cutout)),
     );
   }
-}
-
-/// Fills [area] except where it overlaps [exclude]. Hard-edged on purpose: a
-/// blur would leak a dark halo past the lens onto the page and into the bar;
-/// the lens rim already softens the edge it refracts.
-class _OutsideTintPainter extends CustomPainter {
-  const _OutsideTintPainter({
-    required this.area,
-    required this.exclude,
-    required this.color,
-  });
-
-  final RRect area;
-  final RRect exclude;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (color.a == 0 || area.isEmpty) return;
-    final path = Path.combine(
-      PathOperation.difference,
-      Path()..addRRect(area),
-      Path()..addRRect(exclude),
-    );
-    canvas.drawPath(path, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_OutsideTintPainter old) =>
-      old.area != area || old.exclude != exclude || old.color != color;
 }
 
 class _OuterShadowPainter extends CustomPainter {
@@ -1533,11 +1524,17 @@ class _NavigationGlass extends StatefulWidget {
     required this.cornerRadius,
     required this.strength,
     required this.dispersionProgress,
+    required this.ends,
+    required this.barKey,
   });
 
-  final double cornerRadius;
+  final Radius cornerRadius;
   final double strength;
   final double dispersionProgress;
+  final _LensEnds ends;
+
+  /// Box of the whole bar, whose outline the lens shades around.
+  final GlobalKey barKey;
 
   @override
   State<_NavigationGlass> createState() => _NavigationGlassState();
@@ -1591,6 +1588,8 @@ class _NavigationGlassState extends State<_NavigationGlass> {
       cornerRadius: widget.cornerRadius,
       strength: widget.strength,
       dispersionProgress: widget.dispersionProgress,
+      ends: widget.ends,
+      barKey: widget.barKey,
       pixelRatio: View.of(context).devicePixelRatio,
       child: const SizedBox.expand(),
     );
@@ -1603,14 +1602,18 @@ class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
     required this.cornerRadius,
     required this.strength,
     required this.dispersionProgress,
+    required this.ends,
+    required this.barKey,
     required this.pixelRatio,
     required super.child,
   });
 
   final ui.FragmentShader shader;
-  final double cornerRadius;
+  final Radius cornerRadius;
   final double strength;
   final double dispersionProgress;
+  final _LensEnds ends;
+  final GlobalKey barKey;
   final double pixelRatio;
 
   @override
@@ -1620,6 +1623,8 @@ class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
         cornerRadius,
         strength,
         dispersionProgress,
+        ends,
+        barKey,
         pixelRatio,
       );
 
@@ -1633,6 +1638,8 @@ class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
       cornerRadius,
       strength,
       dispersionProgress,
+      ends,
+      barKey,
       pixelRatio,
     );
   }
@@ -1644,28 +1651,32 @@ class _RenderNavigationGlass extends RenderProxyBox {
     this._cornerRadius,
     this._strength,
     this._dispersionProgress,
+    this._ends,
+    this._barKey,
     this._pixelRatio,
   );
 
   // One constant image scale throughout the body; no boundary scale ramp.
-  static const _imageScale = 0.92;
+  static const _imageScale = 0.88;
   static double _bodyScale(double strength) => 1 - (1 - _imageScale) * strength;
   // Peak local stretch at the rim. 1 means no edge stretch; UVs keep their order.
   static const _edgeZoom = 4.5;
   // Bounded wavelength-power separation, independent of zoom saturation.
-  static const _dispersion = 0.8;
+  static const _dispersion = 1.2;
   // Logical pixels inward from left/right and top/bottom, respectively.
   // Zoom grows toward the silhouette only within this band. Zero disables
   // the edge effects on that axis. Corners blend both widths.
   static const _edgeWidthHorizontal = 20.0;
   static const _edgeWidthVertical = 10.0;
-  // Maximum spiral blur radius in the edge band; zero disables blur.
-  static const _edgeBlur = 0.45;
+  // Maximum disk blur radius in the edge band; zero disables blur.
+  static const _edgeBlur = 0.8;
 
   ui.FragmentShader _shader;
-  double _cornerRadius;
+  Radius _cornerRadius;
   double _strength;
   double _dispersionProgress;
+  _LensEnds _ends;
+  GlobalKey _barKey;
   double _pixelRatio;
   final _clipLayer = LayerHandle<ClipRectLayer>();
   ui.ImageFilter? _filter;
@@ -1673,9 +1684,11 @@ class _RenderNavigationGlass extends RenderProxyBox {
 
   void update(
     ui.FragmentShader shader,
-    double cornerRadius,
+    Radius cornerRadius,
     double strength,
     double dispersionProgress,
+    _LensEnds ends,
+    GlobalKey barKey,
     double pixelRatio,
   ) {
     if (_shader != shader) _filter = null;
@@ -1683,6 +1696,8 @@ class _RenderNavigationGlass extends RenderProxyBox {
     _cornerRadius = cornerRadius;
     _strength = strength;
     _dispersionProgress = dispersionProgress;
+    _ends = ends;
+    _barKey = barKey;
     _pixelRatio = pixelRatio;
     markNeedsPaint();
   }
@@ -1696,22 +1711,15 @@ class _RenderNavigationGlass extends RenderProxyBox {
   /// Shader uniforms from index 2 (0 and 1 hold the backdrop size).
   List<double> _uniforms(Offset origin, double scaleX, double scaleY) {
     final unit = math.max(1.0, size.shortestSide);
-    final corners = BorderRadius.circular(
-      _cornerRadius,
-    ).toRRect(Offset.zero & size).scaleRadii();
     return <double>[
-      corners.tlRadiusX / unit,
-      corners.trRadiusX / unit,
-      corners.blRadiusX / unit,
-      corners.brRadiusX / unit,
+      _cornerRadius.x / unit,
+      _cornerRadius.y / unit,
       _edgeWidthHorizontal / unit,
       _edgeWidthVertical / unit,
       1 + (_edgeZoom - 1) * _strength,
       _dispersion * _dispersionProgress,
-      0,
-      0,
-      0,
-      0,
+      _ends.left,
+      _ends.right,
       0.07 * _strength,
       1 / unit,
       origin.dx,
@@ -1722,6 +1730,23 @@ class _RenderNavigationGlass extends RenderProxyBox {
       scaleY,
       _bodyScale(_strength),
       _edgeBlur * _strength,
+      ..._barUniforms(),
+    ];
+  }
+
+  /// The bar's outline on screen: origin, size and end radius along X.
+  List<double> _barUniforms() {
+    final bar = _barKey.currentContext!.findRenderObject()! as RenderBox;
+    final storage = bar.getTransformTo(null).storage;
+    final origin = bar.localToGlobal(Offset.zero) * _pixelRatio;
+    final scaleX = _axisScale(storage, 0) * _pixelRatio;
+    final scaleY = _axisScale(storage, 4) * _pixelRatio;
+    return [
+      origin.dx,
+      origin.dy,
+      bar.size.width * scaleX,
+      bar.size.height * scaleY,
+      bar.size.height / 2 * scaleX,
     ];
   }
 
